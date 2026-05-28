@@ -1,0 +1,369 @@
+import json
+import os
+import time
+import secrets
+from pathlib import Path
+
+import streamlit as st
+from dotenv import load_dotenv
+from openai import OpenAI
+
+load_dotenv()
+
+
+def _get_secret(key: str) -> str:
+    """Read from st.secrets (Streamlit Cloud) with fallback to environment variables."""
+    try:
+        return st.secrets[key]
+    except (KeyError, FileNotFoundError):
+        return os.getenv(key, "")
+
+
+@st.cache_resource
+def _load_hex_db() -> dict:
+    path = Path(__file__).parent / "hexagrams.json"
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ─── Hexagram data ────────────────────────────────────────────────────────────
+
+# Keys: (lower_trigram_num, upper_trigram_num) → King Wen hexagram number
+# Trigram nums: 1=Qian☰  2=Dui☱  3=Li☲  4=Zhen☳  5=Xun☴  6=Kan☵  7=Gen☶  8=Kun☷
+TRIGRAM_TO_HEX = {
+    (1, 1): 1,  (1, 2): 43, (1, 3): 14, (1, 4): 34, (1, 5):  9, (1, 6):  5, (1, 7): 26, (1, 8): 11,
+    (2, 1): 10, (2, 2): 58, (2, 3): 38, (2, 4): 54, (2, 5): 61, (2, 6): 60, (2, 7): 41, (2, 8): 19,
+    (3, 1): 13, (3, 2): 49, (3, 3): 30, (3, 4): 55, (3, 5): 37, (3, 6): 63, (3, 7): 22, (3, 8): 36,
+    (4, 1): 25, (4, 2): 17, (4, 3): 21, (4, 4): 51, (4, 5): 42, (4, 6):  3, (4, 7): 27, (4, 8): 24,
+    (5, 1): 44, (5, 2): 28, (5, 3): 50, (5, 4): 32, (5, 5): 57, (5, 6): 48, (5, 7): 18, (5, 8): 46,
+    (6, 1):  6, (6, 2): 47, (6, 3): 64, (6, 4): 40, (6, 5): 59, (6, 6): 29, (6, 7):  4, (6, 8):  7,
+    (7, 1): 33, (7, 2): 31, (7, 3): 56, (7, 4): 62, (7, 5): 53, (7, 6): 39, (7, 7): 52, (7, 8): 15,
+    (8, 1): 12, (8, 2): 45, (8, 3): 35, (8, 4): 16, (8, 5): 20, (8, 6):  8, (8, 7): 23, (8, 8):  2,
+}
+
+HEXAGRAM_NAMES = {
+    1:  ("乾",   "Qian",     "The Creative"),
+    2:  ("坤",   "Kun",      "The Receptive"),
+    3:  ("屯",   "Zhun",     "Difficulty at the Beginning"),
+    4:  ("蒙",   "Meng",     "Youthful Folly"),
+    5:  ("需",   "Xu",       "Waiting"),
+    6:  ("訟",   "Song",     "Conflict"),
+    7:  ("師",   "Shi",      "The Army"),
+    8:  ("比",   "Bi",       "Holding Together"),
+    9:  ("小畜", "Xiao Xu",  "The Taming Power of the Small"),
+    10: ("履",   "Lü",       "Treading"),
+    11: ("泰",   "Tai",      "Peace"),
+    12: ("否",   "Pi",       "Standstill"),
+    13: ("同人", "Tong Ren", "Fellowship with Men"),
+    14: ("大有", "Da You",   "Possession in Great Measure"),
+    15: ("謙",   "Qian",     "Modesty"),
+    16: ("豫",   "Yu",       "Enthusiasm"),
+    17: ("隨",   "Sui",      "Following"),
+    18: ("蠱",   "Gu",       "Work on What Has Been Spoiled"),
+    19: ("臨",   "Lin",      "Approach"),
+    20: ("觀",   "Guan",     "Contemplation"),
+    21: ("噬嗑", "Shi He",   "Biting Through"),
+    22: ("賁",   "Bi",       "Grace"),
+    23: ("剝",   "Bo",       "Splitting Apart"),
+    24: ("復",   "Fu",       "Return"),
+    25: ("無妄", "Wu Wang",  "Innocence"),
+    26: ("大畜", "Da Xu",    "The Taming Power of the Great"),
+    27: ("頤",   "Yi",       "The Corners of the Mouth"),
+    28: ("大過", "Da Guo",   "Preponderance of the Great"),
+    29: ("坎",   "Kan",      "The Abysmal"),
+    30: ("離",   "Li",       "The Clinging"),
+    31: ("咸",   "Xian",     "Influence"),
+    32: ("恆",   "Heng",     "Duration"),
+    33: ("遯",   "Dun",      "Retreat"),
+    34: ("大壯", "Da Zhuang","The Power of the Great"),
+    35: ("晉",   "Jin",      "Progress"),
+    36: ("明夷", "Ming Yi",  "Darkening of the Light"),
+    37: ("家人", "Jia Ren",  "The Family"),
+    38: ("睽",   "Kui",      "Opposition"),
+    39: ("蹇",   "Jian",     "Obstruction"),
+    40: ("解",   "Jie",      "Deliverance"),
+    41: ("損",   "Sun",      "Decrease"),
+    42: ("益",   "Yi",       "Increase"),
+    43: ("夬",   "Guai",     "Breakthrough"),
+    44: ("姤",   "Gou",      "Coming to Meet"),
+    45: ("萃",   "Cui",      "Gathering Together"),
+    46: ("升",   "Sheng",    "Pushing Upward"),
+    47: ("困",   "Kun",      "Oppression"),
+    48: ("井",   "Jing",     "The Well"),
+    49: ("革",   "Ge",       "Revolution"),
+    50: ("鼎",   "Ding",     "The Cauldron"),
+    51: ("震",   "Zhen",     "The Arousing"),
+    52: ("艮",   "Gen",      "Keeping Still"),
+    53: ("漸",   "Jian",     "Development"),
+    54: ("歸妹", "Gui Mei",  "The Marrying Maiden"),
+    55: ("豐",   "Feng",     "Abundance"),
+    56: ("旅",   "Lü",       "The Wanderer"),
+    57: ("巽",   "Xun",      "The Gentle"),
+    58: ("兌",   "Dui",      "The Joyous"),
+    59: ("渙",   "Huan",     "Dispersion"),
+    60: ("節",   "Jie",      "Limitation"),
+    61: ("中孚", "Zhong Fu", "Inner Truth"),
+    62: ("小過", "Xiao Guo", "Preponderance of the Small"),
+    63: ("既濟", "Ji Ji",    "After Completion"),
+    64: ("未濟", "Wei Ji",   "Before Completion"),
+}
+
+# Line display strings (monospace, equal visual width)
+LINE_CHARS = {
+    7: "   ─────────────────────   ",   # young yang — solid
+    8: "   ──────────  ──────────  ",   # young yin  — broken
+    9: "   ─────────── ○ ──────── ",    # old yang   — changing (solid)
+    6: "   ─────────── × ──────── ",    # old yin    — changing (broken)
+}
+PLACEHOLDER = "   · · · · · · · · · · · ·   "
+
+
+# ─── Yarrow stalk simulation ──────────────────────────────────────────────────
+
+def _yarrow_op(n: int) -> tuple[int, int]:
+    """
+    Simulate one yarrow-stalk counting operation with n available stalks.
+
+    The traditional method: split the pile in two, take one stalk from the
+    right and hold it between fingers, then count each pile in groups of four
+    holding the remainders.  The stalks held between fingers are set aside.
+    Returns (remaining_stalks, stalks_set_aside).
+    """
+    left = secrets.randbelow(n - 1) + 1       # 1 … n-1  (uniform, true entropy)
+    right_count = n - left - 1                 # right pile minus the one held in finger
+    r_left  = left % 4 or 4                    # remainder 1-4 (0 → 4)
+    r_right = right_count % 4 or 4
+    held = 1 + r_left + r_right                # 5 or 9 (first op), 4 or 8 (subsequent)
+    return n - held, held
+
+
+def cast_line() -> int:
+    """
+    Cast one hexagram line using the yarrow-stalk method.
+
+    Three operations are performed; each produces a 'small' (weight 2)
+    or 'large' (weight 3) count.  The sum of the three weights gives the
+    line value: 6 (old yin), 7 (young yang), 8 (young yin), 9 (old yang).
+    """
+    stalks = 49     # 50 total minus the permanently set-aside oracle stalk
+    weight = 0
+    for _ in range(3):
+        stalks, held = _yarrow_op(stalks)
+        weight += 2 if held in (4, 5) else 3   # small=2, large=3
+    return weight   # 6, 7, 8, or 9
+
+
+# ─── Hexagram identification ─────────────────────────────────────────────────
+
+def _lines_to_hex(lines: list[int]) -> int:
+    """
+    Convert six line values to a King Wen hexagram number.
+
+    Binary encoding (weight-4 = line 1/bottom, weight-1 = line 3/top of trigram)
+    maps each trigram to its traditional number via the formula: num = 8 - binary.
+    """
+    yang = [v in (7, 9) for v in lines]        # True = yang (solid), lines[0] = bottom
+    lo = int(yang[0]) * 4 + int(yang[1]) * 2 + int(yang[2])   # lower trigram binary
+    hi = int(yang[3]) * 4 + int(yang[4]) * 2 + int(yang[5])   # upper trigram binary
+    return TRIGRAM_TO_HEX[(8 - lo, 8 - hi)]
+
+
+def get_hexagram(lines: list[int]) -> tuple[int, int | None]:
+    """Return (primary_hexagram_number, resulting_hexagram_number_or_None)."""
+    primary = _lines_to_hex(lines)
+    if not any(v in (6, 9) for v in lines):
+        return primary, None
+    changed = [7 if v == 6 else (8 if v == 9 else v) for v in lines]
+    return primary, _lines_to_hex(changed)
+
+
+# ─── OpenAI interpretation ───────────────────────────────────────────────────
+
+def _hex_source_text(hex_num: int, changing_line_nums: list[int]) -> str:
+    """Pull the relevant scraped text for a hexagram and its changing lines."""
+    db = _load_hex_db()
+    entry = db.get(str(hex_num), {})
+    parts = []
+
+    judgment = entry.get("judgment", "").strip()
+    if judgment:
+        parts.append(f"JUDGMENT:\n{judgment}")
+
+    image = entry.get("image", "").strip()
+    if image:
+        parts.append(f"THE IMAGE:\n{image}")
+
+    notes = entry.get("notes", "").strip()
+    if notes:
+        parts.append(f"NOTES:\n{notes}")
+
+    for ln in changing_line_nums:
+        line_text = entry.get("lines", {}).get(str(ln), "").strip()
+        if line_text:
+            parts.append(f"LINE {ln} (changing):\n{line_text}")
+
+    return "\n\n".join(parts)
+
+
+def interpret(
+    question: str, lines: list[int], hex_num: int, changed_num: int | None
+) -> tuple[str, str]:
+    """Return (reading_text, source_text_used) so the caller can display the source."""
+    cn, pinyin, english = HEXAGRAM_NAMES[hex_num]
+    changing = [i + 1 for i, v in enumerate(lines) if v in (6, 9)]
+
+    primary_text = _hex_source_text(hex_num, changing)
+
+    changed_text = ""
+    if changed_num:
+        _, cp, ce = HEXAGRAM_NAMES[changed_num]
+        changed_entry = _load_hex_db().get(str(changed_num), {})
+        changed_judgment = changed_entry.get("judgment", "").strip()
+        changed_text = (
+            f"RESULTING HEXAGRAM {changed_num} — {cp} ({ce}):\n"
+            + (changed_judgment if changed_judgment else "(no text available)")
+        )
+
+    full_source = primary_text + ("\n\n" + changed_text if changed_text else "")
+
+    system_msg = (
+        "You are a precise I Ching reader. "
+        "Interpret strictly from the source texts provided — do not add claims not present in them. "
+        "Write clearly and directly. No flowery language or filler phrases. "
+        "When making a point, quote the relevant passage from the source text in quotation marks."
+    )
+
+    sections = (
+        f"**Hexagram {hex_num}: {english}**\n"
+        "Explain what this hexagram describes — its core situation, the dynamic between its trigrams, "
+        "and what it counsels. Quote directly from the Judgment and Image. 4–5 sentences.\n\n"
+    )
+    if changing:
+        sections += (
+            "**Changing Lines**\n"
+            "For each changing line: first quote the Wilhelm line text verbatim "
+            "from the source above (use quotation marks), then in 2–3 sentences explain "
+            "what it means and why it is significant here.\n\n"
+        )
+    if changed_num:
+        _, cp, ce = HEXAGRAM_NAMES[changed_num]
+        sections += (
+            f"**Resulting Hexagram {changed_num}: {ce}**\n"
+            "Quote from its Judgment above, then describe in 3–4 sentences what this hexagram "
+            "represents and what the transformation from the primary hexagram indicates.\n\n"
+        )
+    sections += (
+        "**Commentary**\n"
+        "Directly address the question. Draw on the specific language of the texts above — "
+        "quote any passage that is particularly relevant. What does this cast say about "
+        "the situation? What should the person pay attention to or consider doing? "
+        "4–5 sentences. Stay concrete and avoid generalities."
+    )
+
+    user_msg = (
+        f'Question: "{question}"\n\n'
+        "--- SOURCE TEXTS ---\n\n"
+        f"{primary_text}\n\n"
+        + (f"{changed_text}\n\n" if changed_text else "")
+        + "--- END SOURCE TEXTS ---\n\n"
+        "Write the reading using only the source texts above. Structure it as follows:\n\n"
+        + sections
+    )
+
+    client = OpenAI(api_key=_get_secret("OPENAI_API_KEY"))
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "system", "content": system_msg},
+            {"role": "user",   "content": user_msg},
+        ],
+        temperature=0.5,
+    )
+    return resp.choices[0].message.content, full_source
+
+
+# ─── Streamlit UI ─────────────────────────────────────────────────────────────
+
+st.set_page_config(page_title="I Ching Oracle", page_icon="☯", layout="centered")
+
+st.title("☯  I Ching Oracle")
+st.caption("Consult the Book of Changes via the ancient yarrow-stalk method")
+
+# ── Password gate ──────────────────────────────────────────────────────────────
+
+def _verify_password() -> None:
+    entered = st.session_state.get("pw_input", "")
+    if entered == _get_secret("PASSWORD"):
+        st.session_state["authenticated"] = True
+    else:
+        st.session_state["auth_failed"] = True
+
+if not st.session_state.get("authenticated"):
+    st.text_input("Password", type="password", key="pw_input", on_change=_verify_password)
+    if st.session_state.get("auth_failed"):
+        st.error("Incorrect password.")
+    st.stop()
+
+# ── Main app (only reached when authenticated) ─────────────────────────────────
+
+question = st.text_area(
+    "Frame your question for the oracle:",
+    placeholder="What guidance do you seek?",
+    height=90,
+)
+
+cast_btn = st.button("Cast the Oracle", type="primary", disabled=not question.strip())
+
+if cast_btn and question.strip():
+    st.divider()
+    status      = st.empty()
+    hex_display = st.empty()
+
+    status.markdown("*Dividing the yarrow stalks…*")
+
+    lines: list[int] = []
+
+    for i in range(6):
+        # Vary the delay slightly using entropy so it feels organic
+        delay = 1.0 + (secrets.randbelow(5) * 0.15)
+        time.sleep(delay)
+
+        lines.append(cast_line())
+
+        # Build display top-to-bottom; uncast lines shown as placeholders
+        rows = []
+        for idx in range(5, -1, -1):
+            if idx < len(lines):
+                rows.append(LINE_CHARS[lines[idx]])
+            else:
+                rows.append(PLACEHOLDER)
+
+        hex_display.code("\n".join(rows), language=None)
+
+    status.empty()
+
+    # ── Identify hexagram ──────────────────────────────────────────────
+    primary_num, changed_num = get_hexagram(lines)
+    cn, pinyin, english = HEXAGRAM_NAMES[primary_num]
+
+    st.markdown(f"### Hexagram {primary_num} — {cn} ({pinyin})")
+    st.markdown(f"*{english}*")
+
+    changing = [i + 1 for i, v in enumerate(lines) if v in (6, 9)]
+    if changing and changed_num:
+        _, cp, ce = HEXAGRAM_NAMES[changed_num]
+        st.markdown(
+            f"**Changing lines:** {', '.join(f'line {l}' for l in changing)}  \n"
+            f"**Transforms to:** Hexagram {changed_num} — {cp} (*{ce}*)"
+        )
+
+    # ── Oracle interpretation ──────────────────────────────────────────
+    st.divider()
+    with st.spinner("The oracle contemplates…"):
+        reading, source_text = interpret(question, lines, primary_num, changed_num)
+
+    st.markdown("### The Oracle Speaks")
+    st.markdown(reading)
+
+    with st.expander("Source texts passed to AI"):
+        st.text(source_text)
