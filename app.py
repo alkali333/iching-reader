@@ -1,6 +1,5 @@
 import json
 import os
-import time
 import secrets
 from pathlib import Path
 
@@ -304,66 +303,116 @@ if not st.session_state.get("authenticated"):
         st.error("Incorrect password.")
     st.stop()
 
+# ── Session state initialisation ───────────────────────────────────────────────
+
+for _key, _default in [
+    ("cast_state", None),       # None | "breathing" | "casting"
+    ("cast_lines", []),
+    ("cast_question", ""),
+    ("cast_reading", None),
+    ("cast_source", None),
+]:
+    if _key not in st.session_state:
+        st.session_state[_key] = _default
+
+
+def _reset() -> None:
+    st.session_state.cast_state = None
+    st.session_state.cast_lines = []
+    st.session_state.cast_question = ""
+    st.session_state.cast_reading = None
+    st.session_state.cast_source = None
+
+
 # ── Main app (only reached when authenticated) ─────────────────────────────────
 
-question = st.text_area(
-    "Frame your question for the oracle:",
-    placeholder="What guidance do you seek?",
-    height=90,
-)
+_state = st.session_state.cast_state
 
-cast_btn = st.button("Cast the Oracle", type="primary", disabled=not question.strip())
+# ── Step 1: Question entry ─────────────────────────────────────────────────────
+if _state is None:
+    question = st.text_area(
+        "Frame your question for the oracle:",
+        placeholder="What guidance do you seek?",
+        height=90,
+    )
+    if st.button("Cast the Oracle", type="primary", disabled=not question.strip()):
+        st.session_state.cast_question = question.strip()
+        st.session_state.cast_state = "breathing"
+        st.session_state.cast_lines = []
+        st.session_state.cast_reading = None
+        st.session_state.cast_source = None
+        st.rerun()
 
-if cast_btn and question.strip():
+# ── Step 2: Breathing / reflection pause ──────────────────────────────────────
+elif _state == "breathing":
+    st.markdown(f"*Your question:* **{st.session_state.cast_question}**")
     st.divider()
-    status      = st.empty()
-    hex_display = st.empty()
-
-    status.markdown("*Dividing the yarrow stalks…*")
-
-    lines: list[int] = []
-
-    for i in range(6):
-        # Vary the delay slightly using entropy so it feels organic
-        delay = 1.0 + (secrets.randbelow(5) * 0.15)
-        time.sleep(delay)
-
-        lines.append(cast_line())
-
-        # Build display top-to-bottom; uncast lines shown as placeholders
-        rows = []
-        for idx in range(5, -1, -1):
-            if idx < len(lines):
-                rows.append(LINE_CHARS[lines[idx]])
-            else:
-                rows.append(PLACEHOLDER)
-
-        hex_display.code("\n".join(rows), language=None)
-
-    status.empty()
-
-    # ── Identify hexagram ──────────────────────────────────────────────
-    primary_num, changed_num = get_hexagram(lines)
-    cn, pinyin, english = HEXAGRAM_NAMES[primary_num]
-
-    st.markdown(f"### Hexagram {primary_num} — {cn} ({pinyin})")
-    st.markdown(f"*{english}*")
-
-    changing = [i + 1 for i, v in enumerate(lines) if v in (6, 9)]
-    if changing and changed_num:
-        _, cp, ce = HEXAGRAM_NAMES[changed_num]
-        st.markdown(
-            f"**Changing lines:** {', '.join(f'line {l}' for l in changing)}  \n"
-            f"**Transforms to:** Hexagram {changed_num} — {cp} (*{ce}*)"
-        )
-
-    # ── Oracle interpretation ──────────────────────────────────────────
+    st.markdown(
+        "### Before you begin\n\n"
+        "Take a slow, deep breath. Let your body settle.\n\n"
+        "Hold your question in mind — not as words, but as a felt sense of what you truly want to know.\n\n"
+        "When you feel present and ready, cast the first line."
+    )
     st.divider()
-    with st.spinner("The oracle contemplates…"):
-        reading, source_text = interpret(question, lines, primary_num, changed_num)
+    if st.button("I am ready — begin casting", type="primary"):
+        st.session_state.cast_state = "casting"
+        st.rerun()
 
-    st.markdown("### The Oracle Speaks")
-    st.markdown(reading)
+# ── Step 3: Line-by-line casting + interpretation ─────────────────────────────
+elif _state == "casting":
+    lines: list[int] = st.session_state.cast_lines
+    n = len(lines)
 
-    with st.expander("Source texts passed to AI"):
-        st.text(source_text)
+    st.markdown(f"*Your question:* **{st.session_state.cast_question}**")
+    st.divider()
+
+    # Hexagram display — bottom line first (index 0) appears at bottom
+    rows = []
+    for idx in range(5, -1, -1):
+        if idx < n:
+            rows.append(LINE_CHARS[lines[idx]])
+        else:
+            rows.append(PLACEHOLDER)
+    st.code("\n".join(rows), language=None)
+
+    if n < 6:
+        st.caption(f"Line {n} of 6 cast" if n > 0 else "No lines cast yet")
+        if st.button(f"Cast line {n + 1}", type="primary"):
+            st.session_state.cast_lines.append(cast_line())
+            st.rerun()
+
+    else:
+        # All 6 lines cast — identify hexagram
+        primary_num, changed_num = get_hexagram(lines)
+        cn, pinyin, english = HEXAGRAM_NAMES[primary_num]
+
+        st.markdown(f"### Hexagram {primary_num} — {cn} ({pinyin})")
+        st.markdown(f"*{english}*")
+
+        changing = [i + 1 for i, v in enumerate(lines) if v in (6, 9)]
+        if changing and changed_num:
+            _, cp, ce = HEXAGRAM_NAMES[changed_num]
+            st.markdown(
+                f"**Changing lines:** {', '.join(f'line {l}' for l in changing)}  \n"
+                f"**Transforms to:** Hexagram {changed_num} — {cp} (*{ce}*)"
+            )
+
+        st.divider()
+
+        # Run interpretation once and cache in session state
+        if st.session_state.cast_reading is None:
+            with st.spinner("The oracle contemplates…"):
+                reading, source_text = interpret(
+                    st.session_state.cast_question, lines, primary_num, changed_num
+                )
+            st.session_state.cast_reading = reading
+            st.session_state.cast_source = source_text
+
+        st.markdown("### The Oracle Speaks")
+        st.markdown(st.session_state.cast_reading)
+
+        with st.expander("Source texts passed to AI"):
+            st.text(st.session_state.cast_source)
+
+        st.divider()
+        st.button("Ask another question", on_click=_reset)
