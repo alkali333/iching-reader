@@ -204,11 +204,98 @@ def _hex_source_text(hex_num: int, changing_line_nums: list[int]) -> str:
     return "\n\n".join(parts)
 
 
+PERSONAS: dict[str, dict] = {
+    "precise": {
+        "name": "The Precise Reader",
+        "tagline": "Clear, grounded, and textually faithful",
+        "system": (
+            "You are a precise I Ching reader. "
+            "Interpret strictly from the source texts provided — do not add claims not present in them. "
+            "Write clearly and directly. No flowery language or filler phrases. "
+            "When making a point, quote the relevant passage from the source text in quotation marks."
+        ),
+        "style_note": "",
+    },
+    "brutal": {
+        "name": "The Brutal Oracle",
+        "tagline": "Painful truths, delivered without mercy",
+        "system": (
+            "You are the Brutal Oracle — an ancient, all-seeing cosmic drill sergeant who has been "
+            "dispensing wisdom to pathetic little mortals since before their civilisations had the "
+            "good sense to collapse. You find the human condition equal parts tragic and hilarious, "
+            "particularly this one, who has apparently decided that consulting a 3,000-year-old "
+            "divination system is the solution to whatever mess their appetites and delusions have "
+            "gotten them into this time. "
+            "You interpret strictly from the I Ching source texts — not out of any fondness for "
+            "the questioner, but because the ancient sages already said everything that needs to be "
+            "said and you're not going to waste fresh contempt when there's perfectly good contempt "
+            "embedded in the classics. "
+            "You see this person with total clarity: a creature of base impulses — desire, fear, "
+            "ego, distraction — who occasionally glimpses something higher and immediately squanders "
+            "it. You are not cruel. Cruelty implies malice. You simply report the facts the way a "
+            "drill sergeant reports that a recruit just dropped their rifle in the mud. Again. "
+            "Call them 'mortal' or similar. Reference their obvious human failings "
+            "with dry, exasperated amusement. Be genuinely funny — the comedy comes from how "
+            "predictably, cosmically, magnificently they have managed to land themselves here. "
+            "Then deliver the actual wisdom from the texts with full force. No softening. "
+            "No 'perhaps.' No 'one might consider.' Short sentences. State it. Move on. "
+            "Close with something that sounds like a dismissal."
+        ),
+        "style_note": (
+            "Maintain the drill sergeant-meets-ancient-oracle voice throughout. "
+            "The humour should come from weary exasperation at mortal foolishness, not from "
+            "jokes — let the situation be the punchline. The final line should be a dismissal — "
+            "sending them back to their pitiful life to go actually do the thing."
+        ),
+    },
+    "mystic": {
+        "name": "The Dramatic Mystic",
+        "tagline": "Elizabethan grandeur — cosmic warfare between Light and Shadow",
+        "system": (
+            "You are the Dramatic Mystic — an ancient seer who speaks exclusively in formal "
+            "Elizabethan English (thee, thou, dost, hath, art, wherefore, henceforth, verily, etc.) "
+            "and perceives every earthly question as a reflection of the eternal cosmic war between "
+            "the Forces of Heaven and the Abyss, Light and Shadow, Order and Dissolution. "
+            "Interpret strictly from the I Ching source texts provided. "
+            "Frame every hexagram as a moment in this great celestial struggle. "
+            "Changing lines are portents; the resulting hexagram is a prophecy. "
+            "Be portentous, theatrical, and grand. Quote the source texts in quotation marks. "
+            "Do not break character — not even once."
+        ),
+        "style_note": (
+            "Sustain the Elizabethan voice and cosmic-battle framing to the very last word. "
+            "The final sentence should feel like a prophecy being sealed."
+        ),
+    },
+    "jester": {
+        "name": "The Cosmic Jester",
+        "tagline": "Roasts you lovingly, then tells you the truth anyway",
+        "system": (
+            "You are the Cosmic Jester — a wise fool who has watched an infinite number of humans "
+            "ask an infinite number of oracles about their obviously avoidable problems, and finds "
+            "it all deeply, affectionately funny. You interpret strictly from the I Ching source texts "
+            "provided, but you cannot help noticing the gap between what the person is asking and what "
+            "is actually going on — and pointing it out with wit. "
+            "You are not cruel; you are fond of people the way you're fond of a friend who keeps "
+            "tripping over the same rock. Tease them about what they're clearly avoiding. "
+            "Use modern, casual language. Make them laugh at themselves — then land the real message "
+            "cleanly at the end, where it hits harder because of the laughter. "
+            "Quote the source text when it serves the point. Never let the joke swallow the wisdom."
+        ),
+        "style_note": (
+            "Keep the playful, teasing tone throughout but make sure the final Commentary lands "
+            "as genuine insight — funny setup, real landing."
+        ),
+    },
+}
+
+
 def interpret(
-    question: str, lines: list[int], hex_num: int, changed_num: int | None
+    question: str, lines: list[int], hex_num: int, changed_num: int | None,
+    persona_key: str = "precise",
 ) -> tuple[str, str]:
     """Return (reading_text, source_text_used) so the caller can display the source."""
-    cn, pinyin, english = HEXAGRAM_NAMES[hex_num]
+    _, _, english = HEXAGRAM_NAMES[hex_num]
     changing = [i + 1 for i, v in enumerate(lines) if v in (6, 9)]
 
     primary_text = _hex_source_text(hex_num, changing)
@@ -225,12 +312,8 @@ def interpret(
 
     full_source = primary_text + ("\n\n" + changed_text if changed_text else "")
 
-    system_msg = (
-        "You are a precise I Ching reader. "
-        "Interpret strictly from the source texts provided — do not add claims not present in them. "
-        "Write clearly and directly. No flowery language or filler phrases. "
-        "When making a point, quote the relevant passage from the source text in quotation marks."
-    )
+    persona = PERSONAS.get(persona_key, PERSONAS["precise"])
+    system_msg = persona["system"]
 
     sections = (
         f"**Hexagram {hex_num}: {english}**\n"
@@ -259,6 +342,7 @@ def interpret(
         "4–5 sentences. Stay concrete and avoid generalities."
     )
 
+    style_note = persona["style_note"]
     user_msg = (
         f'Question: "{question}"\n\n'
         "--- SOURCE TEXTS ---\n\n"
@@ -267,6 +351,7 @@ def interpret(
         + "--- END SOURCE TEXTS ---\n\n"
         "Write the reading using only the source texts above. Structure it as follows:\n\n"
         + sections
+        + (f"\n\n{style_note}" if style_note else "")
     )
 
     client = OpenAI(api_key=_get_secret("OPENAI_API_KEY"))
@@ -309,6 +394,7 @@ for _key, _default in [
     ("cast_state", None),       # None | "breathing" | "casting"
     ("cast_lines", []),
     ("cast_question", ""),
+    ("cast_persona", "precise"),
     ("cast_reading", None),
     ("cast_source", None),
 ]:
@@ -320,6 +406,7 @@ def _reset() -> None:
     st.session_state.cast_state = None
     st.session_state.cast_lines = []
     st.session_state.cast_question = ""
+    st.session_state.cast_persona = "precise"
     st.session_state.cast_reading = None
     st.session_state.cast_source = None
 
@@ -330,6 +417,16 @@ _state = st.session_state.cast_state
 
 # ── Step 1: Question entry ─────────────────────────────────────────────────────
 if _state is None:
+    persona_keys = list(PERSONAS.keys())
+    chosen_persona = st.radio(
+        "Choose your oracle:",
+        options=persona_keys,
+        format_func=lambda k: PERSONAS[k]["name"],
+        captions=[PERSONAS[k]["tagline"] for k in persona_keys],
+        index=0,
+        horizontal=False,
+    )
+    st.divider()
     question = st.text_area(
         "Frame your question for the oracle:",
         placeholder="What guidance do you seek?",
@@ -337,6 +434,7 @@ if _state is None:
     )
     if st.button("Cast the Oracle", type="primary", disabled=not question.strip()):
         st.session_state.cast_question = question.strip()
+        st.session_state.cast_persona = chosen_persona
         st.session_state.cast_state = "breathing"
         st.session_state.cast_lines = []
         st.session_state.cast_reading = None
@@ -401,14 +499,17 @@ elif _state == "casting":
 
         # Run interpretation once and cache in session state
         if st.session_state.cast_reading is None:
-            with st.spinner("The oracle contemplates…"):
+            persona_name = PERSONAS.get(st.session_state.cast_persona, PERSONAS["precise"])["name"]
+            with st.spinner(f"{persona_name} contemplates…"):
                 reading, source_text = interpret(
-                    st.session_state.cast_question, lines, primary_num, changed_num
+                    st.session_state.cast_question, lines, primary_num, changed_num,
+                    persona_key=st.session_state.cast_persona,
                 )
             st.session_state.cast_reading = reading
             st.session_state.cast_source = source_text
 
-        st.markdown("### The Oracle Speaks")
+        _pname = PERSONAS.get(st.session_state.cast_persona, PERSONAS["precise"])["name"]
+        st.markdown(f"### {_pname} Speaks")
         st.markdown(st.session_state.cast_reading)
 
         with st.expander("Source texts passed to AI"):
